@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "id": "github.haoxiangxia.crazy-thursday",
   "name": "麦麦疯狂星期四",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "每周四在随机时间点主动触发麦麦发送一条「疯狂星期四」抽象整活文案，纯后台定时运行。",
   "author": {
     "name": "HaoxiangXia",

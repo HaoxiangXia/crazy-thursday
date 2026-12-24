@@ -2,7 +2,8 @@
 
 纯后台定时任务：
   - 每周四（可配置）在本地时间随机窗口（默认 10:00–20:00）内为每个目标群
-    抽取一个发送时间点并持久化到状态文件，重启不重新抽签；
+    抽取一个发送时间点并持久化到状态文件，重启/重载不重新抽签；
+    若当前时间已超过窗口结束时间，则当天不再触发或重试；
   - 到点后通过 maisaka.proactive.trigger 主动唤醒麦麦，依次经
     planner.before_request 与 replyer.before_request 注入可配置提示词；
   - 采用执行链路绑定判定成功（不卡关键词）：仅当 replyer 实际注入了写作要求
@@ -56,12 +57,13 @@ class CrazyThursdayPlugin(MaiBotPlugin):
         self._awaiting_send: dict[str, float] = {}
         # group_id -> stream_id 解析缓存
         self._stream_cache: dict[str, str] = {}
-        self._state: dict[str, Any] = self._load_state()
+        self._state: dict[str, Any] = {}
 
     # ── 生命周期 ──────────────────────────────────────────────────────
 
     async def on_load(self) -> None:
-        """插件加载：启动后台调度任务。"""
+        """插件加载：先从持久化目录读取状态，再启动后台调度任务。"""
+        self._state = self._load_state()
         self.ctx.logger.info("[crazy_thursday] 插件已加载")
         self._start_scheduler()
 
@@ -219,42 +221,42 @@ class CrazyThursdayPlugin(MaiBotPlugin):
         )
         return sleep_hours * 3600.0
 
-    def _get_or_create_scheduled_at(
-        self, stream_id: str, now: datetime, settings: CrazyThursdaySettings
-    ) -> float:
-        """获取或生成某流当日的随机触发时间戳（持久化，重启不重新抽签）。
-
-        若尚未尝试过且配置的时间窗口已变更导致原计划落在窗口外，则重新抽取。
-        若当天首次启动时已超过窗口结束时间，则直接设为当前时间触发一次。
-        """
-        self._ensure_today_state()
+    @staticmethod
+    def _window_bounds(now: datetime, settings: CrazyThursdaySettings) -> tuple[float, float]:
+        """返回当日触发时间窗口的 (start_ts, end_ts)。"""
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         window_start = (day_start + timedelta(hours=settings.schedule.window_start_hour)).timestamp()
         end_delta = timedelta(hours=settings.schedule.window_end_hour)
         if settings.schedule.window_end_hour == 24:
             end_delta -= timedelta(seconds=1)
         window_end = (day_start + end_delta).timestamp()
+        return window_start, window_end
+
+    def _get_or_create_scheduled_at(
+        self, stream_id: str, now: datetime, settings: CrazyThursdaySettings
+    ) -> Optional[float]:
+        """获取或生成某流当日的随机触发时间戳（持久化，重启不重新抽签）。
+
+        若当前时间已超过窗口结束时间，则返回 None（当天不再触发）。
+        若原计划时间不在当前配置的时间窗口内，则在当前窗口内重新抽取。
+        """
+        self._ensure_today_state()
+        window_start, window_end = self._window_bounds(now, settings)
+        now_ts = now.timestamp()
+        if now_ts >= window_end:
+            return None
 
         raw_scheduled = self._state.get("scheduled_at", {}).get(stream_id)
-        try:
-            existing_attempts = int(self._state.get("attempts", {}).get(stream_id, 0) or 0)
-        except (TypeError, ValueError):
-            existing_attempts = 0
-
         if raw_scheduled is not None:
             try:
                 existing_ts = float(raw_scheduled)
-                if existing_attempts > 0 or (window_start <= existing_ts <= window_end):
+                if window_start <= existing_ts <= window_end:
                     return existing_ts
             except (TypeError, ValueError):
                 pass
 
-        now_ts = now.timestamp()
-        if now_ts >= window_end:
-            chosen = now_ts
-        else:
-            effective_start = max(now_ts, window_start)
-            chosen = random.uniform(effective_start, window_end)
+        effective_start = max(now_ts, window_start)
+        chosen = random.uniform(effective_start, window_end)
 
         self._state.setdefault("scheduled_at", {})[stream_id] = chosen
         self._save_state()
@@ -289,6 +291,15 @@ class CrazyThursdayPlugin(MaiBotPlugin):
                     await asyncio.sleep(sleep_sec)
                     continue
 
+                _, window_end = self._window_bounds(now, settings)
+                if time.time() >= window_end:
+                    sleep_sec = self._sleep_until_next_day_sec(now, settings)
+                    self.ctx.logger.debug(
+                        f"[crazy_thursday] 今日触发窗口已结束，静默 {sleep_sec / 3600:.1f}h"
+                    )
+                    await asyncio.sleep(sleep_sec)
+                    continue
+
                 retry_sec = max(60.0, float(settings.schedule.retry_interval_min) * 60.0)
                 poll_sec = max(30.0, float(settings.schedule.target_poll_interval_sec))
                 max_attempts = int(settings.schedule.max_attempts)
@@ -317,6 +328,8 @@ class CrazyThursdayPlugin(MaiBotPlugin):
 
                     has_pending = True
                     scheduled_at = self._get_or_create_scheduled_at(sid, now, settings)
+                    if scheduled_at is None:
+                        continue
                     now_ts = time.time()
                     if now_ts < scheduled_at:
                         continue
