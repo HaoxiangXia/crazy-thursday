@@ -1,0 +1,32 @@
+# 麦麦疯狂星期四 插件配置模板
+# 实际生效的是插件目录下的 config.toml（不在版本控制内）。
+
+[plugin]
+enabled = true
+config_version = "1.0.0"
+
+[schedule]
+# 可选："周一"、"周二"、"周三"、"周四"、"周五"、"周六"、"周日"（兼容旧版整数 0..6）
+target_weekday = "周四"
+# 随机触发时间窗口（24 小时制本地时间，window_end_hour 必须大于 window_start_hour）
+window_start_hour = 10
+window_end_hour = 20
+# 每个群当天最多尝试触发次数（默认 3 = 1 次首次 + 最多 2 次重试）
+max_attempts = 3
+# 未确认发送成功时的重试间隔（分钟）
+retry_interval_min = 30
+# 非目标日（或目标日全部结束后）的静默检测间隔（小时）
+non_target_check_interval_hours = 12.0
+# 目标日存在待触发群时的巡检间隔（秒）
+target_poll_interval_sec = 60.0
+
+[target]
+# 直接填写 QQ 群号，插件会自动解析成内部 stream_id
+group_ids = []
+platform = "qq"
+
+[prompt]
+# 注入给 planner 的触发提示词，支持 {attempt} 占位符
+planner_prompt = "今天是肯德基疯狂星期四（今天第 {attempt} 次尝试）。这是你平时会在群里自然产生的整活冲动，不是打扰，也不是广告。请直接决定主动在群里发一条疯狂星期四抽象文案并调用回复，不要犹豫、不要保持沉默。"
+# 追加给 replyer 的写作要求
+replyer_prompt = "请保持你平时的人设，同时化身「网络抽象文案大师」，写一段「疯狂星期四」整活文案：\n1. 前半段越抽象、越一本正经或越戏剧化越好；\n2. 结尾强行生硬转折到「疯狂星期四 / V我50」，反差感越强越好；\n3. 字数控制在 100 字以内；\n4. 直接输出文案正文，不要加括号说明、动作描写或元解释。"

@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+logs/
+
+# 运行时配置：由 Runner 依据 config_model 自动生成并维护，不进版本控制
+/config.toml
+/config_back/
+
+# 运行期状态文件
+crazy_thursday_state.json
